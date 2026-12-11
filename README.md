@@ -288,6 +288,15 @@ Pass `PRIVATE_GITHUB_TOKEN` when requirements install private GitHub
 dependencies. The workflow configures `~/.netrc` and also exposes the token as
 `VBASE_COMMON_REPO_READ_TOKEN` and `VBASE_REPO_READ_TOKEN` for existing
 requirements files that use environment substitution.
+
+Set `runner-config` to select a self-hosted runner by group and labels. When
+it is empty, the workflow uses the `runner` input (default `ubuntu-24.04`).
+
+```yaml
+with:
+  runner-config: '{"group":"ci-runners","labels":["self-hosted","linux"]}'
+```
+
 `require-hashes` defaults to `false`; set it to `true` after the caller
 repository has migrated the selected requirements file to a generated hashed
 lock file:
