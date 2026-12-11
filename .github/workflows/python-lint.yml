@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ubuntu-latest
+      runner-config:
+        description: JSON object with a runner group and labels. Takes precedence over runner when set.
+        required: false
+        type: string
+        default: ""
       python-version:
         description: Python version to set up.
         required: false
@@ -42,7 +47,7 @@ permissions:
 
 jobs:
   python-lint:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner-config != '' && fromJSON(inputs.runner-config) || inputs.runner }}
 
     steps:
       - name: Checkout repository

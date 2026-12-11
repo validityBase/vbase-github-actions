@@ -49,6 +49,8 @@ the token is written only to `~/.netrc` and is also exposed as
 files that already use those environment variables.
 
 Important inputs:
+- `runner` selects a runner by label. A nonempty `runner-config` takes
+  precedence and accepts a JSON object with `group` and `labels`.
 - `requirements-files` is required and supports one or more newline-separated
   requirements files.
 - `require-hashes` defaults to `false`; migrated repositories can set it to
