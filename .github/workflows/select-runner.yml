@@ -1,0 +1,99 @@
+name: Select CI runners
+
+on:
+  workflow_call:
+    inputs:
+      runner-group:
+        description: Repository-restricted group for normal Linux jobs
+        required: true
+        type: string
+      fifo:
+        description: Enable workload queues and priority selection
+        type: boolean
+        default: false
+      hosted:
+        description: Bypass self-hosted runners and shared queues
+        type: boolean
+        default: false
+      priority:
+        description: Manual dispatch choice, normal or priority
+        type: string
+        default: normal
+      docker-priority-ready:
+        description: Allow priority Docker jobs on a verified reserved slot
+        type: boolean
+        default: false
+    outputs:
+      ci:
+        description: JSON runs-on value for ordinary Linux jobs
+        value: ${{ jobs.select.outputs.ci }}
+      docker:
+        description: JSON runs-on value for Docker jobs
+        value: ${{ jobs.select.outputs.docker }}
+      lane:
+        description: normal, priority, or empty for a run-specific group
+        value: ${{ jobs.select.outputs.lane }}
+
+permissions: {}
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      ci: ${{ steps.route.outputs.ci }}
+      docker: ${{ steps.route.outputs.docker }}
+      lane: ${{ steps.route.outputs.lane }}
+    steps:
+      # No checkout. Treat caller inputs and event data as data, never as code.
+      - id: route
+        shell: python
+        env:
+          GROUP: ${{ inputs.runner-group }}
+          FIFO: ${{ inputs.fifo }}
+          HOSTED: ${{ inputs.hosted }}
+          PRIORITY: ${{ inputs.priority }}
+          READY: ${{ inputs.docker-priority-ready }}
+        run: |
+          import json
+          import os
+
+          env = os.environ
+          event = env["GITHUB_EVENT_NAME"]
+          with open(env["GITHUB_EVENT_PATH"]) as source:
+              pr = json.load(source).get("pull_request") or {}
+
+          def runner(label):
+              return {"group": env["GROUP"], "labels": ["self-hosted", label]}
+
+          trusted = (
+              event in ("pull_request", "workflow_dispatch", "push", "schedule")
+              and env["GITHUB_ACTOR"].lower() != "dependabot[bot]"
+              and not env["GITHUB_REF"].lower().startswith("refs/heads/dependabot/")
+          )
+          if event == "pull_request":
+              head = pr.get("head") or {}
+              repo = head.get("repo") or {}
+              author = (pr.get("user") or {}).get("login", "").lower()
+              trusted = (trusted and repo.get("full_name") == env["GITHUB_REPOSITORY"]
+                         and not head.get("ref", "").lower().startswith("dependabot/")
+                         and bool(author) and author != "dependabot[bot]")
+
+          ci = docker = "ubuntu-24.04"
+          lane = ""
+          if trusted and env["GROUP"] and env["HOSTED"] != "true":
+              if env["FIFO"] == "true":
+                  priority = (
+                      event == "workflow_dispatch" and env["PRIORITY"] == "priority"
+                      or any(label["name"].lower() == "ci:priority" for label in pr.get("labels", []))
+                  )
+                  lane = "priority" if priority else "normal"
+              if lane != "priority":
+                  ci, docker = runner("vbase-ci"), runner("vbase-docker")
+              elif env["READY"] == "true":
+                  docker = runner("vbase-docker-priority")
+
+          with open(env["GITHUB_OUTPUT"], "a") as output:
+              print("ci=" + json.dumps(ci), file=output)
+              print("docker=" + json.dumps(docker), file=output)
+              print("lane=" + lane, file=output)
