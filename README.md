@@ -266,6 +266,13 @@ resolved by caller workflows at runtime.
 
 ## Reusable Workflows
 
+### select-runner
+
+Call [select-runner.yml](.github/workflows/select-runner.yml) once per workflow
+to select CI and Docker runners and a queue lane. The selector runs on hosted
+Ubuntu without a checkout or caller secrets. See the [inputs, outputs and
+example](internal/specs/reusable-workflows.md#select-runneryml).
+
 ### python-lint
 
 Reusable workflow for Python pylint jobs that share checkout, Python setup,

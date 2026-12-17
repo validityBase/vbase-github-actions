@@ -34,5 +34,7 @@ Actions and reusable workflows.
 
 ## Current Reusable Workflows
 
+- `.github/workflows/select-runner.yml`
+
 - `.github/workflows/publish-docs.yml`
 - `.github/workflows/python-lint.yml`

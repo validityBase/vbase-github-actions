@@ -1,0 +1,79 @@
+name: Runner selection tests
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/select-runner*.yml
+      - .github/scripts/runner-tests/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/select-runner*.yml
+      - .github/scripts/runner-tests/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --require-hashes -r .github/scripts/runner-tests/requirements.txt
+      - run: python -m unittest discover -s .github/scripts/runner-tests -v
+
+  # Verify the output mapping through an actual call, without using a private pool.
+  route:
+    uses: ./.github/workflows/select-runner.yml
+    with:
+      runner-group: example
+      fifo: true
+      hosted: true
+
+  smoke:
+    needs: route
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CI_RUNNER: ${{ needs.route.outputs.ci }}
+          DOCKER_RUNNER: ${{ needs.route.outputs.docker }}
+          LANE: ${{ needs.route.outputs.lane }}
+        run: |
+          test "$CI_RUNNER" = '"ubuntu-24.04"'
+          test "$DOCKER_RUNNER" = '"ubuntu-24.04"'
+          test -z "$LANE"
+
+  normal:
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name == 'push' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]' &&
+        !startsWith(github.head_ref, 'dependabot/') &&
+        !contains(github.event.pull_request.labels.*.name, 'ci:priority')))
+    uses: ./.github/workflows/select-runner.yml
+    with:
+      runner-group: example
+      fifo: true
+
+  verify-normal:
+    needs: normal
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          CI_RUNNER: ${{ needs.normal.outputs.ci }}
+          DOCKER_RUNNER: ${{ needs.normal.outputs.docker }}
+          LANE: ${{ needs.normal.outputs.lane }}
+        shell: python
+        run: |
+          import json, os
+          assert os.environ["LANE"] == "normal"
+          for pool in ("ci", "docker"):
+              assert json.loads(os.environ[pool.upper() + "_RUNNER"]) == {
+                  "group": "example", "labels": ["self-hosted", "vbase-" + pool]
+              }

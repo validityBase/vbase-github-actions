@@ -35,6 +35,50 @@ jobs:
 Reusable workflows must avoid printing secrets, generated `.env` files, or
 private configuration payloads.
 
+## select-runner.yml
+
+Use a reviewed full commit SHA for the selector. Set `runner-group` to a
+group restricted to the calling repository. The selector does not provision
+groups or enforce their access policy. It accepts no secrets and checks out
+no code. One hosted job returns both `ci` and `docker` as JSON runner values.
+
+The caller controls activation. Skip the selector if the project is not ready
+and use a hosted default. For an existing self-hosted project, passing
+`fifo: false` keeps trusted jobs on their normal runners without queueing.
+`hosted: true`, forks, Dependabot and unsupported events bypass the queues
+and use hosted Ubuntu. With FIFO enabled, a `ci:priority` PR label or manual
+`priority` choice selects a separate hosted lane. Set `docker-priority-ready`
+only after validating a dedicated Docker runner. It affects only priority Docker.
+
+Use a direct dependency on the selector for each routed job. The empty
+`lane` bypasses sharing. Append matrix identifiers to the run-specific
+fallback for parallel matrix legs. Keep trigger filters, required check names,
+release locks and cancellation policy in the caller. In this example a
+skipped or failed selector still lets the check run on hosted Ubuntu.
+
+```yaml
+jobs:
+  routing:
+    uses: validityBase/vbase-github-actions/.github/workflows/select-runner.yml@<reviewed-sha>
+    with:
+      runner-group: example-ci
+      fifo: ${{ vars.FIFO_ENABLED == 'true' }}
+      priority: ${{ inputs.priority || 'normal' }}
+  test:
+    needs: routing
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.routing.outputs.ci || '"ubuntu-24.04"') }}
+    concurrency:
+      group: hetzner-ci-${{ needs.routing.outputs.lane || github.run_id }}
+      queue: max
+    steps:
+      - run: echo "Run the project tests here"
+```
+
+Run `python -m unittest discover -s .github/scripts/runner-tests -v` with
+PyYAML installed. The smoke workflow also checks the actual output mapping
+on GitHub without sending work to a self-hosted runner.
+
 ## python-lint.yml
 
 `python-lint.yml` standardizes the common Python pylint workflow:
