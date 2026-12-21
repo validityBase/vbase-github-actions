@@ -74,7 +74,7 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04' }}
     concurrency:
-      group: example-test-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
+      group: example-ci-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
       queue: max
     steps:
       - run: echo "Run the project tests here"
@@ -89,6 +89,57 @@ runner-config: ${{ toJSON(needs.routing.result == 'success' && needs.routing.out
 Run `python -m unittest discover -s .github/scripts/runner-tests -v` with
 PyYAML installed. The smoke workflow also checks the actual output mapping
 on GitHub without sending work to a self-hosted runner.
+
+### Validate caller routing
+
+Keep a YAML inventory in the caller repository. Paths are relative to the
+checkout root. List each routed job and its pool. For a matrix job, set
+`matrix-key` to the dotted path below `matrix` that identifies a leg.
+
+```yaml
+runner-group: example-linux
+group-prefix: example-
+fifo: EXAMPLE_FIFO
+project:
+  variable: EXAMPLE_ENABLED
+  repository: example/widgets
+workflows:
+  .github/workflows/checks.yml:
+    build: ci
+    lint: ci
+    image: docker
+    integration:
+      pool: ci
+      matrix-key: region.name
+```
+
+Set `fifo` to a boolean for a constant input or a repository variable name
+for a switch. Set `project` when the routing job requires both a repository
+match and a project opt-in. Otherwise omit it. The validator expects each
+workflow's `routing` job to use the same full selector SHA. A routed job
+must depend on it and require `!cancelled()` in its job condition.
+Additional conditions can restrict that job. Keep tests for those conditions
+and other project policy in the caller.
+
+Use `<group-prefix><pool>-<lane>` for shared groups. For run-specific groups,
+replace the lane with the run ID. Append `-<leg>` for a matrix fallback.
+The validator checks direct runs-on values and parses the JSON string passed
+to reusable Python Lint.
+
+After checking out the caller, run the bundled Node 24 action:
+
+```yaml
+- uses: validityBase/vbase-github-actions/.github/actions/validate-runner-routing@<reviewed-sha>
+  with:
+    config: .github/routing-checks.yml
+```
+
+To run the same check offline, start in the caller repository with Node 24
+and a local copy of the shared repository at the pinned revision:
+
+```sh
+node "$SHARED_REPO/.github/actions/validate-runner-routing/dist/index.cjs" .github/routing-checks.yml
+```
 
 ## python-lint.yml
 
