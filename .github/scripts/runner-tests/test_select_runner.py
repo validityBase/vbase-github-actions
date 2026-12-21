@@ -58,7 +58,13 @@ def route(
         env.update(inputs)
         subprocess.run([sys.executable, "-c", step["run"]], env=env, check=True)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        return values["lane"], json.loads(values["ci"]), json.loads(values["docker"])
+        decision = json.loads(values["route"])
+        assert decision == {
+            "ci": json.loads(values["ci"]),
+            "docker": json.loads(values["docker"]),
+            "lane": values["lane"],
+        }
+        return decision["lane"], decision["ci"], decision["docker"]
 
 
 def runner(label):

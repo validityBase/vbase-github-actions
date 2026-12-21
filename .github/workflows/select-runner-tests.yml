@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - env:
+          ROUTE: ${{ needs.route.outputs.route }}
           CI_RUNNER: ${{ needs.route.outputs.ci }}
           DOCKER_RUNNER: ${{ needs.route.outputs.docker }}
           LANE: ${{ needs.route.outputs.lane }}
@@ -47,6 +48,7 @@ jobs:
           test "$CI_RUNNER" = '"ubuntu-24.04"'
           test "$DOCKER_RUNNER" = '"ubuntu-24.04"'
           test -z "$LANE"
+          jq -e '. == {"ci":"ubuntu-24.04","docker":"ubuntu-24.04","lane":""}' <<<"$ROUTE"
 
   normal:
     if: >-
@@ -66,6 +68,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - env:
+          ROUTE: ${{ needs.normal.outputs.route }}
           CI_RUNNER: ${{ needs.normal.outputs.ci }}
           DOCKER_RUNNER: ${{ needs.normal.outputs.docker }}
           LANE: ${{ needs.normal.outputs.lane }}
@@ -73,7 +76,24 @@ jobs:
         run: |
           import json, os
           assert os.environ["LANE"] == "normal"
+          decision = json.loads(os.environ["ROUTE"])
+          assert decision["lane"] == os.environ["LANE"]
           for pool in ("ci", "docker"):
-              assert json.loads(os.environ[pool.upper() + "_RUNNER"]) == {
+              assert decision[pool] == json.loads(os.environ[pool.upper() + "_RUNNER"]) == {
                   "group": "example", "labels": ["self-hosted", "vbase-" + pool]
               }
+
+  skipped:
+    if: ${{ false }}
+    uses: ./.github/workflows/select-runner.yml
+    with:
+      runner-group: example
+
+  verify-skipped:
+    needs: skipped
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.skipped.result == 'success' && needs.skipped.outputs.route && fromJSON(needs.skipped.outputs.route).ci || 'ubuntu-24.04' }}
+    steps:
+      - env:
+          GROUP_SUFFIX: ${{ needs.skipped.result == 'success' && needs.skipped.outputs.route && fromJSON(needs.skipped.outputs.route).lane || github.run_id }}
+        run: test "$GROUP_SUFFIX" = "$GITHUB_RUN_ID"

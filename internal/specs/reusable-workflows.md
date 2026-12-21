@@ -40,7 +40,9 @@ private configuration payloads.
 Use a reviewed full commit SHA for the selector. Set `runner-group` to a
 group restricted to the calling repository. The selector does not provision
 groups or enforce their access policy. It accepts no secrets and checks out
-no code. One hosted job returns both `ci` and `docker` as JSON runner values.
+no code. One hosted job returns `route`, a JSON object with native `ci` and
+`docker` runs-on values and a `lane` string. The individual `ci`, `docker`
+and `lane` outputs remain available for existing callers.
 
 The caller controls activation. Skip the selector if the project is not ready
 and use a hosted default. For an existing self-hosted project, passing
@@ -55,6 +57,9 @@ Use a direct dependency on the selector for each routed job. The empty
 fallback for parallel matrix legs. Keep trigger filters, required check names,
 release locks and cancellation policy in the caller. In this example a
 skipped or failed selector still lets the check run on hosted Ubuntu.
+Use the same fallback when GitHub suppresses `route`, even if individual
+outputs survive. A successful route with an empty lane keeps its selected
+runner and uses a run-specific group.
 
 ```yaml
 jobs:
@@ -67,12 +72,18 @@ jobs:
   test:
     needs: routing
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.routing.outputs.ci || '"ubuntu-24.04"') }}
+    runs-on: ${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04' }}
     concurrency:
-      group: hetzner-ci-${{ needs.routing.outputs.lane || github.run_id }}
+      group: example-test-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
       queue: max
     steps:
       - run: echo "Run the project tests here"
+```
+
+For `python-lint.yml`, pass the runner as a JSON string under `with`:
+
+```yaml
+runner-config: ${{ toJSON(needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04') }}
 ```
 
 Run `python -m unittest discover -s .github/scripts/runner-tests -v` with
