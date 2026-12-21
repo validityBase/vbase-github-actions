@@ -9,7 +9,7 @@ on:
         type: string
         default: ubuntu-24.04
       runner-config:
-        description: JSON object with a runner group and labels. Takes precedence over runner when set.
+        description: JSON object with group and labels or a JSON string containing a runner label. Takes precedence over runner when set.
         required: false
         type: string
         default: ""

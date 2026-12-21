@@ -118,8 +118,16 @@ for a switch. Set `project` when the routing job requires both a repository
 match and a project opt-in. Otherwise omit it. The validator expects each
 workflow's `routing` job to use the same full selector SHA. A routed job
 must depend on it and require `!cancelled()` in its job condition.
-Additional conditions can restrict that job. Keep tests for those conditions
-and other project policy in the caller.
+Additional conditions can depend on other jobs. Keep them independent of
+the routing result and outputs. List every job that needs or
+reads routing. Pin the validator action to the selector SHA.
+
+[`checkJob`](../../.github/actions/validate-runner-routing/src/index.js)
+requires `concurrency.queue: max`. Set `matrix-key` for every matrix job
+and omit it for other jobs.
+Each static matrix leg must have a distinct, nonempty value at that path.
+The only supported reusable job is `python-lint.yml`. Keep tests for
+project-specific conditions in the caller.
 
 Use `<group-prefix><pool>-<lane>` for shared groups. For run-specific groups,
 replace the lane with the run ID. Append `-<leg>` for a matrix fallback.
@@ -142,6 +150,17 @@ and a local copy of the shared repository at the pinned revision:
 node "$SHARED_REPO/.github/actions/validate-runner-routing/dist/index.cjs" .github/routing-checks.yml
 ```
 
+To test changes to the validator, run these commands from
+`.github/actions/validate-runner-routing`:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+```
+
+Commit the rebuilt `dist/index.cjs`. CI rebuilds it and rejects a diff.
+
 ## python-lint.yml
 
 `python-lint.yml` standardizes the common Python pylint workflow:
@@ -159,7 +178,8 @@ files that already use those environment variables.
 
 Important inputs:
 - `runner` selects a runner by label. A nonempty `runner-config` takes
-  precedence and accepts a JSON object with `group` and `labels`.
+  precedence. Supply a JSON object with `group` and `labels` or a JSON string
+  containing a runner label.
 - `requirements-files` is required and supports one or more newline-separated
   requirements files.
 - `require-hashes` defaults to `false`; migrated repositories can set it to

@@ -24,6 +24,7 @@ Actions and reusable workflows.
 
 ## Current Shared Actions
 
+- `.github/actions/validate-runner-routing/action.yml`
 - `.github/actions/setup-python-deps/action.yml`
 - `.github/actions/setup-node-deps/action.yml`
 - `.github/actions/setup-cypress-deps/action.yml`
