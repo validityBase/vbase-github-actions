@@ -7344,6 +7344,7 @@ var require_dist = __commonJS({
 var import_strict = __toESM(require("node:assert/strict"));
 var import_node_fs = require("node:fs");
 var import_node_path = __toESM(require("node:path"));
+var import_node_util = require("node:util");
 
 // node_modules/@actions/expressions/dist/ast.js
 var Expr = class {
@@ -8923,6 +8924,7 @@ var Parser = class {
 
 // src/index.js
 var import_yaml = __toESM(require_dist());
+var expressions = /\$\{\{((?:'[^']*'|[^'}]|}(?!}))*?)}}/g;
 var hosted = "ubuntu-24.04";
 var selector = /^validityBase\/vbase-github-actions\/\.github\/workflows\/select-runner\.yml@[0-9a-f]{40}$/;
 var statusFunctions = ["cancelled", "success", "failure", "always"].map((name) => ({
@@ -8947,6 +8949,29 @@ function hasCancellationGuard(node) {
   if (node.operator?.lexeme === "&&") return node.args.some(hasCancellationGuard);
   return node.operator?.lexeme === "!" && node.expr.functionName?.lexeme.toLowerCase() === "cancelled";
 }
+function readsRouting(source, allowAggregate = false) {
+  const { tokens } = new Lexer(source).lex();
+  return tokens.some(({ lexeme }, i) => {
+    if (lexeme.toLowerCase() !== "needs" || tokens[i - 1]?.lexeme === ".") return false;
+    const operator = tokens[i + 1]?.lexeme;
+    const key = tokens[i + 2];
+    if (operator === "." && key?.lexeme !== "*") return key?.lexeme.toLowerCase() === "routing";
+    if (operator === "[" && typeof key?.value === "string" && tokens[i + 3]?.lexeme === "]") {
+      return key.value.toLowerCase() === "routing";
+    }
+    return !allowAggregate;
+  });
+}
+function referencesRouting(value, field) {
+  if (typeof value === "string" && /needs/i.test(value) && /routing/i.test(value)) {
+    if (field === "if") return readsRouting(condition(value), true);
+    for (const [, source] of value.matchAll(expressions)) {
+      if (readsRouting(source, true)) return true;
+    }
+    return false;
+  }
+  return value && typeof value === "object" && Object.entries(value).some(([key, child]) => referencesRouting(child, key));
+}
 function evaluate(source, context) {
   const expression = parseExpression(source, Object.keys(context));
   const result = new Evaluator(expression, JSON.parse(JSON.stringify(context), data_exports.reviver)).evaluate();
@@ -8954,7 +8979,7 @@ function evaluate(source, context) {
 }
 function template(value, context) {
   import_strict.default.equal(typeof value, "string", "expected a workflow expression");
-  const parts = value.split(/\$\{\{([\s\S]*?)\}\}/g);
+  const parts = value.split(expressions);
   if (parts.length === 3 && !parts[0] && !parts[2]) return evaluate(parts[1], context);
   return parts.map((part, i) => i % 2 ? evaluate(part, context) : part).join("");
 }
@@ -9014,13 +9039,46 @@ function* routingCases(group) {
     yield { result, outputs: { route: JSON.stringify(normal), ci, docker, lane } };
   }
 }
+function matrixLegs(strategy, key) {
+  if (!key) return [{ matrix: {}, leg: "" }];
+  const { include = [], exclude = [], ...axes } = strategy.matrix;
+  const names = Object.keys(axes);
+  let rows = names.length ? [{}] : [];
+  for (const [name, values] of Object.entries(axes)) {
+    (0, import_strict.default)(Array.isArray(values) && rows.length * values.length <= 256, "expected a static matrix of at most 256 legs");
+    rows = rows.flatMap((row) => values.map((value) => ({ ...row, [name]: value })));
+  }
+  rows = rows.filter((row) => !exclude.some((rule) => Object.entries(rule).every(([name, value]) => (0, import_node_util.isDeepStrictEqual)(row[name], value))));
+  const extra = [];
+  for (const addition of include) {
+    let matched = false;
+    rows = rows.map((row) => {
+      if (names.some((name) => Object.hasOwn(addition, name) && !(0, import_node_util.isDeepStrictEqual)(row[name], addition[name]))) return row;
+      matched = true;
+      return { ...row, ...addition };
+    });
+    if (!matched) extra.push(addition);
+  }
+  const legs = [...rows, ...extra].map((matrix) => {
+    const value = key.split(".").reduce((parent, name) => parent?.[name], matrix);
+    (0, import_strict.default)(["string", "number", "boolean"].includes(typeof value) && String(value).trim() && !String(value).includes("${{"), "matrix-key must identify a nonempty static value");
+    return { matrix, leg: String(value) };
+  });
+  (0, import_strict.default)(
+    legs.length && new Set(legs.map(({ leg }) => leg.toLowerCase())).size === legs.length,
+    "matrix-key must identify distinct legs"
+  );
+  return legs;
+}
 function checkJob(job, settings, config) {
   const pool = typeof settings === "string" ? settings : settings.pool;
   const matrixKey = settings["matrix-key"];
   (0, import_strict.default)(["ci", "docker"].includes(pool), "expected ci or docker");
   import_strict.default.equal(Boolean(matrixKey), Boolean(job.strategy?.matrix), "configure the matrix fallback key");
   (0, import_strict.default)([job.needs].flat().includes("routing"), "job must need routing");
-  const guard = parseExpression(condition(job.if), ["github", "needs", "vars", "inputs"]);
+  const source = condition(job.if);
+  (0, import_strict.default)(!readsRouting(source), "job guard must be independent of routing");
+  const guard = parseExpression(source, ["github", "needs", "vars", "inputs"]);
   (0, import_strict.default)(hasCancellationGuard(guard), "job if must require !cancelled()");
   import_strict.default.equal(job.concurrency?.queue, "max", "concurrency.queue");
   let value = job["runs-on"];
@@ -9028,10 +9086,10 @@ function checkJob(job, settings, config) {
     import_strict.default.match(job.uses, /^validityBase\/vbase-github-actions\/\.github\/workflows\/python-lint\.yml@/);
     value = job.with["runner-config"];
   }
+  const legs = matrixLegs(job.strategy, matrixKey);
   for (const { result, outputs, expected } of routingCases(config["runner-group"])) {
     for (const runId of ["101", "202"]) {
-      for (const leg of matrixKey ? ["east", "west"] : [""]) {
-        const matrix = matrixKey ? matrixKey.split(".").reduceRight((child, key) => ({ [key]: child }), leg) : {};
+      for (const { matrix, leg } of legs) {
         const context = { needs: { routing: { result, outputs } }, github: { run_id: runId }, matrix };
         const target = template(value, context);
         import_strict.default.deepEqual(job.uses ? JSON.parse(target) : target, expected?.[pool] ?? hosted, "runner for " + result);
@@ -9054,13 +9112,28 @@ function main() {
   for (const [file, settings] of entries(config.workflows, "workflows")) {
     let location = file;
     try {
-      const { jobs } = loadYaml(file);
+      const jobs = loadYaml(file)?.jobs;
+      const workflowJobs = entries(jobs, "workflow jobs");
+      (0, import_strict.default)(jobs.routing, "missing routing job");
       checkSelector(jobs.routing, config);
       pin ??= jobs.routing.uses;
       import_strict.default.equal(jobs.routing.uses, pin, "inconsistent selector pin");
+      const ref = process.env.GITHUB_ACTION_REF;
+      if (!process.argv[2] && process.env.GITHUB_ACTION_REPOSITORY === "validityBase/vbase-github-actions" && /^[0-9a-f]{40}$/i.test(ref)) {
+        (0, import_strict.default)(pin.endsWith("@" + ref.toLowerCase()), "selector SHA must match validator pin");
+      }
       for (const [name, workload] of entries(settings, "jobs")) {
         location = file + " / " + name;
+        (0, import_strict.default)(Object.hasOwn(jobs, name) && jobs[name], "missing workflow job");
         checkJob(jobs[name], workload, config);
+      }
+      location = file;
+      for (const [name, job] of workflowJobs) {
+        if (name === "routing" || Object.hasOwn(settings, name)) continue;
+        (0, import_strict.default)(
+          ![job.needs].flat().includes("routing") && !referencesRouting(job),
+          name + " missing from routing inventory"
+        );
       }
     } catch (error) {
       throw new Error(location + ": " + error.message);
