@@ -72,6 +72,14 @@ def runner(label):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_workflow_exposes_each_step_output_independently(self):
+        workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        outputs = workflow["on"]["workflow_call"]["outputs"]
+        job_outputs = workflow["jobs"]["select"]["outputs"]
+        for name in ("route", "ci", "docker", "lane"):
+            self.assertEqual(outputs[name]["value"], "${{ jobs.select.outputs." + name + " }}")
+            self.assertEqual(job_outputs[name], "${{ steps.route.outputs." + name + " }}")
+
     def test_normal(self):
         for event in ("pull_request", "workflow_dispatch", "push", "schedule"):
             with self.subTest(event=event):

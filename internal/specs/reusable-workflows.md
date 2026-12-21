@@ -124,7 +124,8 @@ and other project policy in the caller.
 Use `<group-prefix><pool>-<lane>` for shared groups. For run-specific groups,
 replace the lane with the run ID. Append `-<leg>` for a matrix fallback.
 The validator checks direct runs-on values and parses the JSON string passed
-to reusable Python Lint.
+to reusable Python Lint. It exercises missing decisions with legacy outputs,
+stale decisions after selector failure, and both empty and shared lanes.
 
 After checking out the caller, run the bundled Node 24 action:
 

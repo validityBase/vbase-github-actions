@@ -5,11 +5,13 @@ on:
     paths:
       - .github/workflows/select-runner*.yml
       - .github/scripts/runner-tests/**
+      - .github/actions/validate-runner-routing/**
   push:
     branches: [main]
     paths:
       - .github/workflows/select-runner*.yml
       - .github/scripts/runner-tests/**
+      - .github/actions/validate-runner-routing/**
 
 permissions:
   contents: read
@@ -26,6 +28,24 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --require-hashes -r .github/scripts/runner-tests/requirements.txt
       - run: python -m unittest discover -s .github/scripts/runner-tests -v
+
+  validator:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .github/actions/validate-runner-routing
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: "24"
+          working-directory: .github/actions/validate-runner-routing
+          package-lock-path: .github/actions/validate-runner-routing/package-lock.json
+      - run: npm run build
+      - run: git diff --exit-code -- dist/index.cjs
+      - run: npm test
 
   # Verify the output mapping through an actual call, without using a private pool.
   route:
@@ -84,7 +104,8 @@ jobs:
               }
 
   skipped:
-    if: ${{ false }}
+    needs: route
+    if: needs.route.outputs.lane == 'normal'
     uses: ./.github/workflows/select-runner.yml
     with:
       runner-group: example
@@ -95,5 +116,8 @@ jobs:
     runs-on: ${{ needs.skipped.result == 'success' && needs.skipped.outputs.route && fromJSON(needs.skipped.outputs.route).ci || 'ubuntu-24.04' }}
     steps:
       - env:
+          SELECTION_RESULT: ${{ needs.skipped.result }}
           GROUP_SUFFIX: ${{ needs.skipped.result == 'success' && needs.skipped.outputs.route && fromJSON(needs.skipped.outputs.route).lane || github.run_id }}
-        run: test "$GROUP_SUFFIX" = "$GITHUB_RUN_ID"
+        run: |
+          test "$SELECTION_RESULT" = skipped
+          test "$GROUP_SUFFIX" = "$GITHUB_RUN_ID"

@@ -8987,12 +8987,32 @@ function decisions(group) {
     { ci: hosted, docker: hosted, lane: "" }
   ];
 }
-function routingCases(group) {
-  return decisions(group).map((route) => ({
-    result: "success",
-    outputs: { route: JSON.stringify(route) },
-    expected: route
-  })).concat([{ result: "skipped", outputs: {} }]);
+function* routingCases(group) {
+  const routes = decisions(group);
+  for (const route of routes) {
+    yield { result: "success", outputs: { route: JSON.stringify(route) }, expected: route };
+  }
+  const [normal] = routes;
+  const ci = JSON.stringify(normal.ci);
+  const docker = JSON.stringify(normal.docker);
+  const lane = normal.lane;
+  for (const outputs of [
+    {},
+    { ci },
+    { docker },
+    { lane },
+    { ci, docker },
+    { ci, lane },
+    { docker, lane },
+    { ci, docker, lane },
+    { route: "" }
+  ]) {
+    yield { result: "success", outputs };
+  }
+  for (const result of ["failure", "skipped"]) {
+    yield { result, outputs: {} };
+    yield { result, outputs: { route: JSON.stringify(normal), ci, docker, lane } };
+  }
 }
 function checkJob(job, settings, config) {
   const pool = typeof settings === "string" ? settings : settings.pool;
