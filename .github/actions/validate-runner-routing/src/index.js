@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { data, Evaluator, Lexer, Parser } from "@actions/expressions";
@@ -8,19 +8,32 @@ import { parse } from "yaml";
 // Keep quoted closing braces inside the expression.
 const expressions = /\$\{\{((?:'[^']*'|[^'}]|}(?!}))*?)}}/g;
 const hosted = "ubuntu-24.04";
-const selector = /^validityBase\/vbase-github-actions\/\.github\/workflows\/select-runner\.yml@[0-9a-f]{40}$/;
+const sharedRepository = "validitybase/vbase-github-actions";
+const selector = /^([^/]+\/[^/]+)\/\.github\/workflows\/select-runner\.yml@(.+)$/;
+const fullSha = /^[0-9a-f]{40}$/i;
+
+function selectorRef(job) {
+  const match = selector.exec(job?.uses);
+  return match?.[1].toLowerCase() === sharedRepository ? match[2] : undefined;
+}
+
 const statusFunctions = ["cancelled", "success", "failure", "always"].map(name => ({
   name, minArgs: 0, maxArgs: 0,
 }));
 
-function loadYaml(file) {
-  const relative = path.relative(realpathSync("."), realpathSync(file));
+function checkoutPath(file) {
+  const target = realpathSync(file);
+  const relative = path.relative(realpathSync("."), target);
   assert(!relative.startsWith(".." + path.sep) && relative !== "..", "path outside checkout");
-  return parse(readFileSync(file, "utf8"));
+  return target;
 }
 
-function parseExpression(source, contexts) {
-  return new Parser(new Lexer(source).lex().tokens, contexts, statusFunctions).parse();
+function loadYaml(file) {
+  return parse(readFileSync(checkoutPath(file), "utf8"));
+}
+
+function parseExpression(source, contexts, functions = statusFunctions) {
+  return new Parser(new Lexer(source).lex().tokens, contexts, functions).parse();
 }
 
 function condition(value) {
@@ -32,6 +45,10 @@ function hasCancellationGuard(node) {
   if (node.group) return hasCancellationGuard(node.group);
   if (node.operator?.lexeme === "&&") return node.args.some(hasCancellationGuard);
   return node.operator?.lexeme === "!" && node.expr.functionName?.lexeme.toLowerCase() === "cancelled";
+}
+
+function needsRouting(job) {
+  return [job.needs].flat().some(name => typeof name === "string" && name.toLowerCase() === "routing");
 }
 
 // Only a named, unrelated dependency is safe to gate on. An aggregate or
@@ -77,8 +94,26 @@ function template(value, context) {
   return parts.map((part, i) => i % 2 ? evaluate(part, context) : part).join("");
 }
 
+// Only a literal run_id lookup may read the GitHub context in a routing expression.
+function checkGithubAccess(node) {
+  if (node.index && ungroup(node.expr).name?.lexeme.toLowerCase() === "github") {
+    const key = ungroup(node.index).literal?.value;
+    assert(typeof key === "string" && key.toLowerCase() === "run_id", "only github.run_id is allowed");
+    return;
+  }
+  assert(node.name?.lexeme.toLowerCase() !== "github", "only github.run_id is allowed");
+  for (const child of [node.expr, node.index, node.group, node.left, node.right, ...(node.args ?? [])]) {
+    if (child) checkGithubAccess(child);
+  }
+}
+
+function ungroup(node) {
+  while (node.group) node = node.group;
+  return node;
+}
+
 function checkSelector(job, config) {
-  assert.match(job.uses, selector, "pin select-runner.yml by full SHA");
+  assert(fullSha.test(selectorRef(job)), "pin select-runner.yml by full SHA");
   assert.equal(job.with["runner-group"], config["runner-group"], "runner-group");
   for (const flag of ["true", "false", ""]) {
     if (typeof config.fifo === "boolean") {
@@ -167,16 +202,27 @@ function checkJob(job, settings, config) {
   const matrixKey = settings["matrix-key"];
   assert(["ci", "docker"].includes(pool), "expected ci or docker");
   assert.equal(Boolean(matrixKey), Boolean(job.strategy?.matrix), "configure the matrix fallback key");
-  assert([job.needs].flat().includes("routing"), "job must need routing");
+  assert(needsRouting(job), "job must need routing");
   const source = condition(job.if);
   assert(!readsRouting(source), "job guard must be independent of routing");
-  const guard = parseExpression(source, ["github", "needs", "vars", "inputs"]);
+  // success() and failure() depend on the selector as well as other needs.
+  const allowed = statusFunctions.filter(({ name }) => name === "always" || name === "cancelled");
+  const guard = parseExpression(source, ["github", "needs", "vars", "inputs"], allowed);
   assert(hasCancellationGuard(guard), "job if must require !cancelled()");
   assert.equal(job.concurrency?.queue, "max", "concurrency.queue");
+  if (Object.hasOwn(job.concurrency, "cancel-in-progress")) {
+    assert.equal(job.concurrency["cancel-in-progress"], false, "cancel-in-progress must be false");
+  }
   let value = job["runs-on"];
   if (job.uses) {
     assert.match(job.uses, /^validityBase\/vbase-github-actions\/\.github\/workflows\/python-lint\.yml@/);
     value = job.with["runner-config"];
+  }
+  for (const field of [value, job.concurrency.group]) {
+    assert.equal(typeof field, "string", "expected a workflow expression");
+    for (const [, expression] of field.matchAll(expressions)) {
+      checkGithubAccess(parseExpression(expression, ["needs", "github", "matrix"]));
+    }
   }
   const legs = matrixLegs(job.strategy, matrixKey);
   for (const { result, outputs, expected } of routingCases(config["runner-group"])) {
@@ -197,25 +243,39 @@ function entries(mapping, label) {
   return Object.entries(mapping);
 }
 
+function checkWorkflowInventory(files) {
+  const directory = ".github/workflows";
+  if (!existsSync(directory)) return;
+  for (const entry of readdirSync(checkoutPath(directory), { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory() || !/\.ya?ml$/.test(entry.name)) continue;
+    if (files.has(checkoutPath(file))) continue;
+    const jobs = loadYaml(file)?.jobs ?? {};
+    for (const [name, job] of Object.entries(jobs)) {
+      assert(!selectorRef(job), file + " / " + name + " missing from routing inventory");
+    }
+  }
+}
+
 function main() {
   const config = loadYaml(process.argv[2] || process.env.INPUT_CONFIG);
   for (const key of ["runner-group", "group-prefix"]) assert.equal(typeof config[key], "string", key);
   assert(typeof config.fifo === "boolean" || (typeof config.fifo === "string" && config.fifo.length), "configure fifo");
   if (config.project) assert(config.project.variable && config.project.repository, "configure the project gate");
   let pin;
-  for (const [file, settings] of entries(config.workflows, "workflows")) {
+  const workflows = entries(config.workflows, "workflows");
+  for (const [file, settings] of workflows) {
     let location = file;
     try {
       const jobs = loadYaml(file)?.jobs;
       const workflowJobs = entries(jobs, "workflow jobs");
       assert(jobs.routing, "missing routing job");
       checkSelector(jobs.routing, config);
-      pin ??= jobs.routing.uses;
-      assert.equal(jobs.routing.uses, pin, "inconsistent selector pin");
-      const ref = process.env.GITHUB_ACTION_REF;
-      if (!process.argv[2] && process.env.GITHUB_ACTION_REPOSITORY === "validityBase/vbase-github-actions" &&
-          /^[0-9a-f]{40}$/i.test(ref)) {
-        assert(pin.endsWith("@" + ref.toLowerCase()), "selector SHA must match validator pin");
+      const ref = selectorRef(jobs.routing).toLowerCase();
+      pin ??= ref;
+      assert.equal(ref, pin, "inconsistent selector pin");
+      for (const [name, job] of workflowJobs) {
+        assert(name === "routing" || !selectorRef(job), name + " selector missing from routing inventory");
       }
       for (const [name, workload] of entries(settings, "jobs")) {
         location = file + " / " + name;
@@ -225,12 +285,19 @@ function main() {
       location = file;
       for (const [name, job] of workflowJobs) {
         if (name === "routing" || Object.hasOwn(settings, name)) continue;
-        assert(![job.needs].flat().includes("routing") && !referencesRouting(job),
+        assert(!needsRouting(job) && !referencesRouting(job),
           name + " missing from routing inventory");
       }
     } catch (error) {
       throw new Error(location + ": " + error.message);
     }
+  }
+  checkWorkflowInventory(new Set(workflows.map(([file]) => checkoutPath(file))));
+  if (!process.argv[2]) {
+    const repo = process.env.GITHUB_ACTION_REPOSITORY;
+    const ref = process.env.GITHUB_ACTION_REF;
+    assert(repo?.toLowerCase() === sharedRepository && fullSha.test(ref) && ref.toLowerCase() === pin,
+      "validator pin must use the shared repository and match the full selector SHA");
   }
 }
 

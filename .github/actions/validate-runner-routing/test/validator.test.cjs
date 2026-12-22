@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const yaml = require("yaml");
 const path = require("node:path");
@@ -23,7 +23,10 @@ test("action config input runs the same bundle as the CLI", () => {
   assert.equal(action.runs.using, "node24");
   assert.equal(path.resolve(__dirname, "..", action.runs.main), bundle);
   const result = spawnSync(process.execPath, [bundle], {
-    cwd: fixtures, encoding: "utf8", env: { ...process.env, INPUT_CONFIG: "config.yml" },
+    cwd: fixtures, encoding: "utf8", env: {
+      INPUT_CONFIG: "config.yml", GITHUB_ACTION_REPOSITORY: "validityBase/vbase-github-actions",
+      GITHUB_ACTION_REF: "a".repeat(40),
+    },
   });
   assert.equal(result.status, 0, result.stderr);
 });
@@ -32,7 +35,10 @@ function changedFixture(t, change) {
   const cwd = mkdtempSync(path.join(tmpdir(), "runner-routing-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const read = name => yaml.parse(readFileSync(path.join(fixtures, name), "utf8"));
-  const write = (name, value) => writeFileSync(path.join(cwd, name), yaml.stringify(value));
+  const write = (name, value) => {
+    mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+    writeFileSync(path.join(cwd, name), yaml.stringify(value));
+  };
   const workflow = read("demo.yml");
   const config = read("config.yml");
   change(workflow.jobs, config, write, workflow);
@@ -60,7 +66,8 @@ test("isolates matrix fallbacks and supports a constant FIFO policy", t => {
 test("allows a condition on an unrelated dependency", t => {
   const result = changedFixture(t, jobs => {
     jobs.prepare = { "runs-on": "ubuntu-latest", steps: [{ run: "echo ready" }] };
-    jobs.build.needs = ["routing", "prepare"];
+    jobs.build.needs = ["Routing", "prepare"];
+    jobs.build.concurrency["cancel-in-progress"] = false;
     jobs.build.if = "!cancelled() && needs.prepare.result == 'success'";
   });
   assert.equal(result.status, 0, result.stderr);
@@ -85,17 +92,44 @@ test("uses the remaining matrix rows after excludes and includes", t => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("compares the selector and validator pins in the action context", () => {
-  for (const [ref, status] of [["a".repeat(40), 0], ["b".repeat(40), 1], ["main", 0]]) {
+test("requires matching immutable pins in action mode regardless of owner case", () => {
+  const repo = "validityBase/vbase-github-actions";
+  const pin = "a".repeat(40);
+  for (const [repository, ref, status] of [
+    [repo, pin, 0], [repo.toLowerCase(), pin.toUpperCase(), 0], [repo, "b".repeat(40), 1],
+    [repo.toLowerCase(), "b".repeat(40), 1], [repo, "main", 1], [repo, "", 1],
+    ["", pin, 1], ["other/actions", pin, 1],
+  ]) {
     const result = spawnSync(process.execPath, [bundle], {
       cwd: fixtures, encoding: "utf8", env: {
-        INPUT_CONFIG: "config.yml", GITHUB_ACTION_REPOSITORY: "validityBase/vbase-github-actions",
+        INPUT_CONFIG: "config.yml", GITHUB_ACTION_REPOSITORY: repository,
         GITHUB_ACTION_REF: ref,
       },
     });
     assert.equal(result.status, status, result.stderr);
     if (status) assert.match(result.stderr, /validator pin/);
   }
+});
+
+test("ignores unrelated workflows and supports literal run ID lookups", t => {
+  const result = changedFixture(t, (jobs, config, write) => {
+    write(".github/workflows/other.yml", { jobs: { audit: { steps: [{ run: "echo select-runner.yml" }] } } });
+    jobs.build.concurrency.group = jobs.build.concurrency.group.replace("github.run_id", "github['run_id']");
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("checks workflow directory containment before discovering callers", t => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "runner-routing-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const file of ["config.yml", "demo.yml"]) {
+    writeFileSync(path.join(cwd, file), readFileSync(path.join(fixtures, file)));
+  }
+  mkdirSync(path.join(cwd, ".github"));
+  symlinkSync(fixtures, path.join(cwd, ".github/workflows"));
+  const result = run("config.yml", cwd);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /path outside checkout/);
 });
 
 test("rejects a config outside the checkout", () => {
@@ -105,6 +139,32 @@ test("rejects a config outside the checkout", () => {
 });
 
 const mutations = [
+  ["event-specific runner", j => {
+    j.build["runs-on"] = j.build["runs-on"].replace("needs.routing.result", "github.event_name == 'schedule' && 'unexpected' || needs.routing.result");
+  }, /github.run_id/],
+  ["indexed event-specific queue", j => {
+    j.build.concurrency.group = j.build.concurrency.group.replace("github.run_id", "GitHub['event_name'] == 'push' && 'normal' || github.run_id");
+  }, /github.run_id/],
+  ["whole GitHub context", j => {
+    j.lint.with["runner-config"] = j.lint.with["runner-config"].replace("needs.routing.result", "contains(toJSON(github), 'schedule') && 'bad' || needs.routing.result");
+  }, /github.run_id/],
+  ["dynamic GitHub property", j => {
+    j.build.concurrency.group = j.build.concurrency.group.replace("github.run_id", "github[format('run_{0}', 'id')]");
+  }, /github.run_id/],
+  ["unlisted workflow", (j, c, write) => {
+    write(".github/workflows/missing.yaml", { jobs: { choose: j.routing } });
+  }, /missing.yaml.*inventory/],
+  ["unlisted mutable selector", (j, c, write) => {
+    write(".github/workflows/extra.yml", { jobs: { routing: { uses: j.routing.uses.replace(/@.*/, "@main") } } });
+  }, /extra.yml.*inventory/],
+  ["extra selector in listed file", j => { j.other = j.routing; }, /other.*inventory/],
+  ["case-variant unlisted dependency", j => { j.extra = { needs: ["Routing"] }; }, /extra.*inventory/],
+  ["success-dependent guard", j => { j.build.if = "!cancelled() && success()"; }, /success/i],
+  ["failure-dependent guard", j => { j.build.if = "!cancelled() && !failure()"; }, /failure/i],
+  ["queue cancellation", j => { j.build.concurrency["cancel-in-progress"] = true; }, /cancel-in-progress/],
+  ["conditional queue cancellation", j => {
+    j.build.concurrency["cancel-in-progress"] = "${{ github.event_name == 'push' }}";
+  }, /cancel-in-progress/],
   ["routing-dependent guard", j => { j.build.if = "!cancelled() && needs.routing.result == 'success'"; }, /guard.*routing/],
   ["indexed routing-dependent guard", j => { j.build.if = "!cancelled() && Needs['Routing'].outputs.route"; }, /guard.*routing/],
   ["unlisted dependency", (j, c) => { delete c.workflows["demo.yml"].images; }, /images.*inventory/],
@@ -135,6 +195,21 @@ const mutations = [
     j.build["runs-on"] = j.build["runs-on"].replace("fromJSON(needs.routing.outputs.route).ci",
       "fromJSON(needs.routing.outputs.route).lane && fromJSON(needs.routing.outputs.route).ci");
   }, /runner for success/],
+  ["hosted runner for a ready Docker priority slot", j => {
+    const docker = "fromJSON(needs.routing.outputs.route).docker";
+    j.images["runs-on"] = j.images["runs-on"].replace(docker,
+      `(${docker}.labels[1] == 'vbase-docker-priority' && 'ubuntu-24.04' || ${docker})`);
+  }, /runner for success/],
+  ["normal lane when priority Docker is hosted", j => {
+    const route = "fromJSON(needs.routing.outputs.route)";
+    j.images.concurrency.group = j.images.concurrency.group.replace(route + ".lane",
+      `(${route}.lane == 'priority' && ${route}.docker == 'ubuntu-24.04' && 'normal' || ${route}.lane)`);
+  }, /concurrency.group for success/],
+  ["shared lane for hosted bypass", j => {
+    const route = "fromJSON(needs.routing.outputs.route)";
+    j.build.concurrency.group = j.build.concurrency.group.replace(route + ".lane",
+      `(${route}.ci == 'ubuntu-24.04' && !${route}.lane && 'normal' || ${route}.lane)`);
+  }, /concurrency.group for success/],
   ["invalid runner group", (j, c) => { delete c["runner-group"]; }, /runner-group/],
   ["invalid group prefix", (j, c) => { delete c["group-prefix"]; }, /group-prefix/],
   ["invalid fifo", (j, c) => { c.fifo = null; }, /configure fifo/],

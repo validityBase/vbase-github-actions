@@ -93,7 +93,9 @@ on GitHub without sending work to a self-hosted runner.
 ### Validate caller routing
 
 Keep a YAML inventory in the caller repository. Paths are relative to the
-checkout root. List each routed job and its pool. For a matrix job, set
+checkout root. Include every `.github/workflows/*.yml` and `*.yaml` file that
+calls the shared selector. Give each such workflow one selector job named
+`routing`. List each routed job and its pool. For a matrix job, set
 `matrix-key` to the dotted path below `matrix` that identifies a leg.
 
 ```yaml
@@ -119,11 +121,18 @@ match and a project opt-in. Otherwise omit it. The validator expects each
 workflow's `routing` job to use the same full selector SHA. A routed job
 must depend on it and require `!cancelled()` in its job condition.
 Additional conditions can depend on other jobs. Keep them independent of
-the routing result and outputs. List every job that needs or
-reads routing. Pin the validator action to the selector SHA.
+the routing result and outputs, including aggregate status calls such as
+`success()` and `failure()`. List every job that needs or reads routing.
+In action mode the validator requires the shared action repository and a full
+40-character commit SHA matching the selector. The offline CLI checks the
+workflow files independently of the action environment.
 
 [`checkJob`](../../.github/actions/validate-runner-routing/src/index.js)
-requires `concurrency.queue: max`. Set `matrix-key` for every matrix job
+requires `concurrency.queue: max`. Omit `cancel-in-progress` or set it to the
+boolean `false`. Runner, reusable `runner-config` and concurrency group
+expressions may read only `github.run_id` from the GitHub context.
+Project and job conditions may read other GitHub properties.
+Set `matrix-key` for every matrix job
 and omit it for other jobs.
 Each static matrix leg must have a distinct, nonempty value at that path.
 The only supported reusable job is `python-lint.yml`. Keep tests for
