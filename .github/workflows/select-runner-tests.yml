@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - .github/workflows/select-runner*.yml
+      - .github/workflows/python-lint.yml
       - .github/scripts/runner-tests/**
       - .github/actions/validate-runner-routing/**
   push:
     branches: [main]
     paths:
       - .github/workflows/select-runner*.yml
+      - .github/workflows/python-lint.yml
       - .github/scripts/runner-tests/**
       - .github/actions/validate-runner-routing/**
 

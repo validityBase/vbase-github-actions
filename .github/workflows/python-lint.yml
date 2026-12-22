@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: ""
+      use-repository-setup:
+        description: Delegate dependency setup to the caller's .github/actions/setup-ci-python composite action.
+        required: false
+        type: boolean
+        default: false
       python-version:
         description: Python version to set up.
         required: false
@@ -52,8 +57,20 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # actions/checkout v5.0.1
+        with:
+          persist-credentials: ${{ !inputs.use-repository-setup }}
+
+      - name: Run repository Python setup
+        if: inputs.use-repository-setup
+        uses: ./.github/actions/setup-ci-python
+        with:
+          requirements-files: ${{ inputs.requirements-files }}
+          python-version: ${{ inputs.python-version }}
+          require-hashes: ${{ inputs.require-hashes }}
+          private-github-token: ${{ secrets.PRIVATE_GITHUB_TOKEN }}
 
       - name: Configure GitHub package credentials
+        if: ${{ !inputs.use-repository-setup }}
         env:
           PRIVATE_GITHUB_TOKEN: ${{ secrets.PRIVATE_GITHUB_TOKEN }}
         shell: bash
@@ -69,6 +86,7 @@ jobs:
           chmod 600 ~/.netrc
 
       - name: Set up Python and install dependencies
+        if: ${{ !inputs.use-repository-setup }}
         env:
           PRIVATE_GITHUB_TOKEN: ${{ secrets.PRIVATE_GITHUB_TOKEN }}
           VBASE_COMMON_REPO_READ_TOKEN: ${{ secrets.PRIVATE_GITHUB_TOKEN }}

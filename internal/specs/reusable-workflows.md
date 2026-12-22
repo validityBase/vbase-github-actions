@@ -182,7 +182,16 @@ Commit the rebuilt `dist/index.cjs`. CI rebuilds it and rejects a diff.
   `.github/actions/setup-python-deps`;
 - run the caller-provided pylint command.
 
-The workflow accepts an optional `PRIVATE_GITHUB_TOKEN` secret. When supplied,
+With `use-repository-setup: true`, checkout does not persist credentials.
+The caller's `.github/actions/setup-ci-python` composite action replaces both
+the credential step and the default installer. It receives `requirements-files`,
+`python-version`, `require-hashes` and the optional `private-github-token`.
+The caller owns interpreter verification, hash enforcement and credential
+handling. Only opt in for trusted caller code. The action must make Python
+and Pylint available to subsequent steps through `GITHUB_PATH`. Missing or
+failed setup stops the job without falling back to the default installer.
+
+The default mode accepts an optional `PRIVATE_GITHUB_TOKEN` secret. When supplied,
 the token is written only to `~/.netrc` and is also exposed as
 `VBASE_COMMON_REPO_READ_TOKEN` and `VBASE_REPO_READ_TOKEN` for requirements
 files that already use those environment variables.
