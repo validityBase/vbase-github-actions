@@ -1,0 +1,15 @@
+{
+  "name": "validate-runner-routing",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "@actions/expressions": "0.3.62",
+    "yaml": "2.8.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

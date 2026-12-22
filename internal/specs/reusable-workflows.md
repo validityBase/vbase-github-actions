@@ -40,7 +40,9 @@ private configuration payloads.
 Use a reviewed full commit SHA for the selector. Set `runner-group` to a
 group restricted to the calling repository. The selector does not provision
 groups or enforce their access policy. It accepts no secrets and checks out
-no code. One hosted job returns both `ci` and `docker` as JSON runner values.
+no code. One hosted job returns `route`, a JSON object with native `ci` and
+`docker` runs-on values and a `lane` string. The individual `ci`, `docker`
+and `lane` outputs remain available for existing callers.
 
 The caller controls activation. Skip the selector if the project is not ready
 and use a hosted default. For an existing self-hosted project, passing
@@ -55,6 +57,9 @@ Use a direct dependency on the selector for each routed job. The empty
 fallback for parallel matrix legs. Keep trigger filters, required check names,
 release locks and cancellation policy in the caller. In this example a
 skipped or failed selector still lets the check run on hosted Ubuntu.
+Use the same fallback when GitHub suppresses `route`, even if individual
+outputs survive. A successful route with an empty lane keeps its selected
+runner and uses a run-specific group.
 
 ```yaml
 jobs:
@@ -67,17 +72,105 @@ jobs:
   test:
     needs: routing
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.routing.outputs.ci || '"ubuntu-24.04"') }}
+    runs-on: ${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04' }}
     concurrency:
-      group: hetzner-ci-${{ needs.routing.outputs.lane || github.run_id }}
+      group: example-ci-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
       queue: max
     steps:
       - run: echo "Run the project tests here"
 ```
 
+For `python-lint.yml`, pass the runner as a JSON string under `with`:
+
+```yaml
+runner-config: ${{ toJSON(needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04') }}
+```
+
 Run `python -m unittest discover -s .github/scripts/runner-tests -v` with
 PyYAML installed. The smoke workflow also checks the actual output mapping
 on GitHub without sending work to a self-hosted runner.
+
+### Validate caller routing
+
+Keep a YAML inventory in the caller repository. Paths are relative to the
+checkout root. Include every `.github/workflows/*.yml` and `*.yaml` file that
+calls the shared selector. Give each such workflow one selector job named
+`routing`. List each routed job and its pool. For a matrix job, set
+`matrix-key` to the dotted path below `matrix` that identifies a leg.
+
+```yaml
+runner-group: example-linux
+group-prefix: example-
+fifo: EXAMPLE_FIFO
+project:
+  variable: EXAMPLE_ENABLED
+  repository: example/widgets
+workflows:
+  .github/workflows/checks.yml:
+    build: ci
+    lint: ci
+    image: docker
+    integration:
+      pool: ci
+      matrix-key: region.name
+```
+
+Set `fifo` to a boolean for a constant input or a repository variable name
+for a switch. Set `project` when the routing job requires both a repository
+match and a project opt-in. Otherwise omit it. The validator expects each
+workflow's `routing` job to use the same full selector SHA. A routed job
+must depend on it and require `!cancelled()` in its job condition.
+Additional conditions can depend on other jobs. Keep them independent of
+the routing result and outputs, including aggregate status calls such as
+`success()` and `failure()`. List every job that needs or reads routing.
+In action mode the validator requires the shared action repository and a full
+40-character commit SHA matching the selector. The offline CLI checks the
+workflow files independently of the action environment.
+
+[`checkJob`](../../.github/actions/validate-runner-routing/src/index.js)
+requires `concurrency.queue: max`. Omit `cancel-in-progress` or set it to the
+boolean `false`. Runner, reusable `runner-config` and concurrency group
+expressions may read `github.run_id` from the GitHub context and
+`needs.routing` from job dependencies. Use a literal key in dotted or
+bracketed form for each lookup. Project and job conditions may read other
+GitHub properties. Job conditions may also read named unrelated dependencies.
+Set `matrix-key` for every matrix job
+and omit it for other jobs.
+Each static matrix leg must have a distinct, nonempty value at that path.
+The only supported reusable job is `python-lint.yml`. Keep tests for
+project-specific conditions in the caller.
+
+Use `<group-prefix><pool>-<lane>` for shared groups. For run-specific groups,
+replace the lane with the run ID. Append `-<leg>` for a matrix fallback.
+The validator checks direct runs-on values and parses the JSON string passed
+to reusable Python Lint. It exercises missing decisions with legacy outputs,
+stale decisions after selector failure, and both empty and shared lanes.
+
+After checking out the caller, run the bundled Node 24 action:
+
+```yaml
+- uses: validityBase/vbase-github-actions/.github/actions/validate-runner-routing@<reviewed-sha>
+  with:
+    config: .github/routing-checks.yml
+```
+
+To run the same check offline, start in the caller repository with Node 24
+and a local copy of the shared repository at the pinned revision:
+
+```sh
+node "$SHARED_REPO/.github/actions/validate-runner-routing/dist/index.cjs" .github/routing-checks.yml
+```
+
+To test changes to the validator, run these commands from
+`.github/actions/validate-runner-routing`:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+```
+
+Commit the rebuilt `dist/index.cjs`. CI rebuilds it and rejects a diff.
 
 ## python-lint.yml
 
@@ -96,7 +189,8 @@ files that already use those environment variables.
 
 Important inputs:
 - `runner` selects a runner by label. A nonempty `runner-config` takes
-  precedence and accepts a JSON object with `group` and `labels`.
+  precedence. Supply a JSON object with `group` and `labels` or a JSON string
+  containing a runner label.
 - `requirements-files` is required and supports one or more newline-separated
   requirements files.
 - `require-hashes` defaults to `false`; migrated repositories can set it to

@@ -1,0 +1,9 @@
+name: Validate runner routing
+description: Check the routing contract in checked-out caller workflows
+inputs:
+  config:
+    description: Path to the caller's routing validation YAML
+    required: true
+runs:
+  using: node24
+  main: dist/index.cjs

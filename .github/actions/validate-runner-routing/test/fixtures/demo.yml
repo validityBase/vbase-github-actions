@@ -1,0 +1,36 @@
+on: push
+jobs:
+  routing:
+    if: vars.EXAMPLE_ENABLED == 'true' && github.repository == 'example/widgets'
+    uses: validityBase/vbase-github-actions/.github/workflows/select-runner.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    with:
+      runner-group: example-linux
+      fifo: ${{ vars.EXAMPLE_FIFO == 'true' }}
+  build:
+    needs: routing
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    concurrency:
+      group: example-ci-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
+      queue: max
+    runs-on: ${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04' }}
+    steps:
+      - run: echo ok
+  images:
+    needs: routing
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    concurrency:
+      group: example-docker-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
+      queue: max
+    runs-on: ${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).docker || 'ubuntu-24.04' }}
+    steps:
+      - run: echo ok
+  lint:
+    needs: routing
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    concurrency:
+      group: example-ci-${{ needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).lane || github.run_id }}
+      queue: max
+    uses: validityBase/vbase-github-actions/.github/workflows/python-lint.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    with:
+      runner-config: ${{ toJSON(needs.routing.result == 'success' && needs.routing.outputs.route && fromJSON(needs.routing.outputs.route).ci || 'ubuntu-24.04') }}
+      requirements-files: requirements.txt

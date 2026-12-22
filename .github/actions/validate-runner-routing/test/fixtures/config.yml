@@ -1,0 +1,11 @@
+runner-group: example-linux
+group-prefix: example-
+fifo: EXAMPLE_FIFO
+project:
+  variable: EXAMPLE_ENABLED
+  repository: example/widgets
+workflows:
+  demo.yml:
+    build: ci
+    images: docker
+    lint: ci

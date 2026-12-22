@@ -4,6 +4,11 @@ Shared GitHub Actions for validityBase repositories.
 
 ## Actions
 
+### validate-runner-routing
+
+Checks a caller's runner and queue expressions. See
+[Validate caller routing](internal/specs/reusable-workflows.md#validate-caller-routing).
+
 ### setup-python-deps
 
 Sets up Python, restores pip cache through `actions/setup-python`, validates one
@@ -296,8 +301,9 @@ dependencies. The workflow configures `~/.netrc` and also exposes the token as
 `VBASE_COMMON_REPO_READ_TOKEN` and `VBASE_REPO_READ_TOKEN` for existing
 requirements files that use environment substitution.
 
-Set `runner-config` to select a self-hosted runner by group and labels. When
-it is empty, the workflow uses the `runner` input (default `ubuntu-24.04`).
+Set `runner-config` to a JSON object with `group` and `labels` or a JSON
+string containing a runner label. An empty value selects the `runner` input
+(default `ubuntu-24.04`).
 
 ```yaml
 with:

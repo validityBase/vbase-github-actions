@@ -24,6 +24,9 @@ on:
         type: boolean
         default: false
     outputs:
+      route:
+        description: JSON decision containing native ci and docker runners and the lane
+        value: ${{ jobs.select.outputs.route }}
       ci:
         description: JSON runs-on value for ordinary Linux jobs
         value: ${{ jobs.select.outputs.ci }}
@@ -41,6 +44,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
+      route: ${{ steps.route.outputs.route }}
       ci: ${{ steps.route.outputs.ci }}
       docker: ${{ steps.route.outputs.docker }}
       lane: ${{ steps.route.outputs.lane }}
@@ -94,6 +98,7 @@ jobs:
                   docker = runner("vbase-docker-priority")
 
           with open(env["GITHUB_OUTPUT"], "a") as output:
+              print("route=" + json.dumps({"ci": ci, "docker": docker, "lane": lane}), file=output)
               print("ci=" + json.dumps(ci), file=output)
               print("docker=" + json.dumps(docker), file=output)
               print("lane=" + lane, file=output)

@@ -58,7 +58,13 @@ def route(
         env.update(inputs)
         subprocess.run([sys.executable, "-c", step["run"]], env=env, check=True)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        return values["lane"], json.loads(values["ci"]), json.loads(values["docker"])
+        decision = json.loads(values["route"])
+        assert decision == {
+            "ci": json.loads(values["ci"]),
+            "docker": json.loads(values["docker"]),
+            "lane": values["lane"],
+        }
+        return decision["lane"], decision["ci"], decision["docker"]
 
 
 def runner(label):
@@ -66,6 +72,14 @@ def runner(label):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_workflow_exposes_each_step_output_independently(self):
+        workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        outputs = workflow["on"]["workflow_call"]["outputs"]
+        job_outputs = workflow["jobs"]["select"]["outputs"]
+        for name in ("route", "ci", "docker", "lane"):
+            self.assertEqual(outputs[name]["value"], "${{ jobs.select.outputs." + name + " }}")
+            self.assertEqual(job_outputs[name], "${{ steps.route.outputs." + name + " }}")
+
     def test_normal(self):
         for event in ("pull_request", "workflow_dispatch", "push", "schedule"):
             with self.subTest(event=event):

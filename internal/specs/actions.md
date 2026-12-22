@@ -2,6 +2,11 @@
 
 Shared composite actions live under `.github/actions/<action-name>/action.yml`.
 
+## validate-runner-routing
+
+Checks a caller's runner and queue expressions. See
+[Validate caller routing](reusable-workflows.md#validate-caller-routing).
+
 ## setup-python-deps
 
 Sets up Python, enables `actions/setup-python` built-in pip caching, validates
