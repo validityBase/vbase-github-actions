@@ -130,8 +130,10 @@ workflow files independently of the action environment.
 [`checkJob`](../../.github/actions/validate-runner-routing/src/index.js)
 requires `concurrency.queue: max`. Omit `cancel-in-progress` or set it to the
 boolean `false`. Runner, reusable `runner-config` and concurrency group
-expressions may read only `github.run_id` from the GitHub context.
-Project and job conditions may read other GitHub properties.
+expressions may read `github.run_id` from the GitHub context and
+`needs.routing` from job dependencies. Use a literal key in dotted or
+bracketed form for each lookup. Project and job conditions may read other
+GitHub properties. Job conditions may also read named unrelated dependencies.
 Set `matrix-key` for every matrix job
 and omit it for other jobs.
 Each static matrix leg must have a distinct, nonempty value at that path.

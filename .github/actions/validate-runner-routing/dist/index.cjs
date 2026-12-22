@@ -8996,15 +8996,18 @@ function template(value, context) {
   if (parts.length === 3 && !parts[0] && !parts[2]) return evaluate(parts[1], context);
   return parts.map((part, i) => i % 2 ? evaluate(part, context) : part).join("");
 }
-function checkGithubAccess(node) {
-  if (node.index && ungroup(node.expr).name?.lexeme.toLowerCase() === "github") {
-    const key = ungroup(node.index).literal?.value;
-    (0, import_strict.default)(typeof key === "string" && key.toLowerCase() === "run_id", "only github.run_id is allowed");
+var routingContextKeys = /* @__PURE__ */ new Map([["github", "run_id"], ["needs", "routing"]]);
+function checkRoutingAccess(node) {
+  const subject = node.index ? ungroup(node.expr) : node;
+  const context = subject.name?.lexeme.toLowerCase();
+  const allowed = routingContextKeys.get(context);
+  if (allowed) {
+    const key = node.index && ungroup(node.index).literal?.value;
+    (0, import_strict.default)(typeof key === "string" && key.toLowerCase() === allowed, `only ${context}.${allowed} is allowed`);
     return;
   }
-  (0, import_strict.default)(node.name?.lexeme.toLowerCase() !== "github", "only github.run_id is allowed");
   for (const child of [node.expr, node.index, node.group, node.left, node.right, ...node.args ?? []]) {
-    if (child) checkGithubAccess(child);
+    if (child) checkRoutingAccess(child);
   }
 }
 function ungroup(node) {
@@ -9121,7 +9124,7 @@ function checkJob(job, settings, config) {
   for (const field of [value, job.concurrency.group]) {
     import_strict.default.equal(typeof field, "string", "expected a workflow expression");
     for (const [, expression] of field.matchAll(expressions)) {
-      checkGithubAccess(parseExpression(expression, ["needs", "github", "matrix"]));
+      checkRoutingAccess(parseExpression(expression, ["needs", "github", "matrix"]));
     }
   }
   const legs = matrixLegs(job.strategy, matrixKey);

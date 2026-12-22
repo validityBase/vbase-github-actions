@@ -119,6 +119,13 @@ test("ignores unrelated workflows and supports literal run ID lookups", t => {
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("allows a literal case-insensitive routing dependency in a runner expression", t => {
+  const result = changedFixture(t, jobs => {
+    jobs.build["runs-on"] = jobs.build["runs-on"].replaceAll("needs.routing", "Needs['Routing']");
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("checks workflow directory containment before discovering callers", t => {
   const cwd = mkdtempSync(path.join(tmpdir(), "runner-routing-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -151,6 +158,27 @@ const mutations = [
   ["dynamic GitHub property", j => {
     j.build.concurrency.group = j.build.concurrency.group.replace("github.run_id", "github[format('run_{0}', 'id')]");
   }, /github.run_id/],
+  ["runner from a different dependency", j => {
+    j.build["runs-on"] = j.build["runs-on"].replace("needs.routing.result", "needs.prepare.outputs.choice || needs.routing.result");
+  }, /only needs.routing/],
+  ["reusable runner from a different dependency", j => {
+    j.lint.with["runner-config"] = j.lint.with["runner-config"].replace("needs.routing.result",
+      "needs['prepare'].outputs.choice || needs.routing.result");
+  }, /only needs.routing/],
+  ["group from a different dependency", j => {
+    j.build.concurrency.group = j.build.concurrency.group.replace("github.run_id", "needs.prepare.outputs.group || github.run_id");
+  }, /only needs.routing/],
+  ["whole needs context for runner choice", j => {
+    j.build["runs-on"] = j.build["runs-on"].replace("needs.routing.result",
+      "contains(toJSON(needs), 'prepare') && 'unexpected' || needs.routing.result");
+  }, /only needs.routing/],
+  ["wildcard dependency lookup for group", j => {
+    j.build.concurrency.group = j.build.concurrency.group.replace("github.run_id",
+      "contains(needs.*.result, 'unused') && 'unexpected' || github.run_id");
+  }, /only needs.routing/],
+  ["computed dependency lookup for runner", j => {
+    j.build["runs-on"] = j.build["runs-on"].replaceAll("needs.routing", "needs[format('{0}', 'routing')]");
+  }, /only needs.routing/],
   ["unlisted workflow", (j, c, write) => {
     write(".github/workflows/missing.yaml", { jobs: { choose: j.routing } });
   }, /missing.yaml.*inventory/],
